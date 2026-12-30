@@ -90,7 +90,7 @@ def github(
 
     if status not in expected:
         raise SystemExit(f"Unexpected GitHub API status for {method} {path}: {status}")
-    if not payload:
+    if status == 404 or not payload:
         return None
     return json.loads(payload)
 
