@@ -15,6 +15,12 @@ Install the worker with the Go version specified in [`go.mod`](go.mod):
 go install github.com/nrelab/cognix-agent-worker@latest
 ```
 
+On macOS or Linux, you can also install the latest release with Homebrew:
+
+```bash
+brew install --cask nrelab/cognix/cognix-agent-worker
+```
+
 Set `COGNIX_API_KEY` in your environment using your secret manager, then start the
 worker with a unique worker ID and access to a running Docker daemon:
 
