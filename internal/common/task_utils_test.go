@@ -435,7 +435,7 @@ func TestRepositoryHeadOverrideArgsForTask(t *testing.T) {
 		if !reflect.DeepEqual(got, expected) {
 			t.Fatalf("args mismatch\n got: %#v\nwant: %#v", got, expected)
 		}
-	if strings.Contains(got[1], `"expected_sha"`) {
+		if strings.Contains(got[1], `"expected_sha"`) {
 			t.Fatalf("expected empty SHA to be omitted: %s", got[1])
 		}
 	})
