@@ -1,11 +1,16 @@
 # Build stage
-FROM golang:1.27.3-alpine AS builder
+# Run the Go toolchain on the build host and cross-compile for the target
+# platform. Building the builder stage as $TARGETPLATFORM forces arm64 builds
+# to run the compiler under QEMU, which is an order of magnitude slower.
+FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine AS builder
 
 # VERSION is stamped into the binary via -ldflags="-X main.Version=...".
 # CI passes the release tag (or commit SHA) here so the value reported by
 # `cognix_worker_info{version=...}` matches the published Docker tag. Local
 # builds without --build-arg fall back to "dev" to match the source default.
 ARG VERSION=dev
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /app
 
@@ -14,7 +19,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-X main.Version=${VERSION}" -o cognix-agent-worker .
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -ldflags="-X main.Version=${VERSION}" -o cognix-agent-worker .
 
 # Runtime stage
 FROM alpine:3.22
