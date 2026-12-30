@@ -1,4 +1,4 @@
-name: Update Homebrew formula
+name: Update Homebrew formula and cask
 
 on:
   release:
@@ -73,23 +73,29 @@ jobs:
 
           expected_version="${RELEASE_TAG#v}"
           for attempt in 1 2 3 4 5; do
-            latest_version="$(brew livecheck \
-              --quiet \
-              --json \
-              --formula \
-              nrelab/cognix/cognix-agent-worker |
-              jq -r '.[0].version.latest')"
-            if [[ "${latest_version}" == "${expected_version}" ]]; then
+            all_observed=1
+            for kind in formula cask; do
+              latest_version="$(brew livecheck \
+                --quiet \
+                --json \
+                "--${kind}" \
+                nrelab/cognix/cognix-agent-worker |
+                jq -r '.[0].version.latest')"
+              if [[ "${latest_version}" != "${expected_version}" ]]; then
+                echo "Livecheck (${kind}) returned ${latest_version}; waiting for ${expected_version}."
+                all_observed=0
+              fi
+            done
+            if (( all_observed )); then
               exit 0
             fi
 
-            echo "Livecheck returned ${latest_version}; waiting for ${expected_version}."
             if (( attempt < 5 )); then
               sleep "$((attempt * 5))"
             fi
           done
 
-          echo "::error::Livecheck did not observe release ${RELEASE_TAG}."
+          echo "::error::Livecheck did not observe release ${RELEASE_TAG} for formula and cask."
           exit 1
 
       - name: Open version bump pull request

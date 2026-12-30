@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Update the cognix-agent-worker Homebrew formula for a release.
+"""Update the cognix-agent-worker Homebrew formula and cask for a release.
 
 `brew bump` only understands a single top-level `url`/`sha256` stanza, while
 the formula publishes platform-specific archives inside `on_macos`/`on_linux`
-blocks. This script updates the version and every platform checksum and opens
-a pull request against nrelab/homebrew-cognix.
+blocks. This script updates the version and every platform checksum in both
+the formula and cask, then opens a pull request against nrelab/homebrew-cognix.
 """
 
 from __future__ import annotations
@@ -23,17 +23,28 @@ import urllib.request
 FORMULA_REPO = "nrelab/homebrew-cognix"
 FORMULA_BRANCH = "main"
 FORMULA_PATH = "Formula/cognix-agent-worker.rb"
+CASK_PATH = "Casks/cognix-agent-worker.rb"
 ASSET_PLATFORMS = (
     "darwin-arm64",
     "darwin-amd64",
     "linux-arm64",
     "linux-amd64",
 )
+CASK_PLATFORMS = {
+    "arm": "darwin-arm64",
+    "intel": "darwin-amd64",
+    "arm64_linux": "linux-arm64",
+    "x86_64_linux": "linux-amd64",
+}
 TAG_RE = re.compile(r"^v\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$")
 VERSION_RE = re.compile(r'(?m)^(  version )"[^"]+"$')
-CHECKSUM_RE = re.compile(
+FORMULA_CHECKSUM_RE = re.compile(
     r'(?P<prefix>url\s+"[^"]*/v#\{version\}/cognix-agent-worker-'
     r'(?P<platform>[^"/]+)\.tar\.gz"\s*\n\s*sha256\s+")'
+    r'(?P<old>[0-9a-f]{64})(?P<suffix>")'
+)
+CASK_CHECKSUM_RE = re.compile(
+    r'(?P<prefix>(?P<key>arm64_linux|x86_64_linux|intel|arm):\s+")'
     r'(?P<old>[0-9a-f]{64})(?P<suffix>")'
 )
 API_ROOT = "https://api.github.com"
@@ -115,7 +126,7 @@ def update_formula(content: str, version: str, checksums: dict[str, str]) -> str
         seen.add(platform)
         return f"{match.group('prefix')}{checksums[platform]}{match.group('suffix')}"
 
-    updated, checksum_count = CHECKSUM_RE.subn(replace_checksum, updated)
+    updated, checksum_count = FORMULA_CHECKSUM_RE.subn(replace_checksum, updated)
     missing = sorted(set(checksums) - seen)
     if missing:
         raise SystemExit(
@@ -123,9 +134,55 @@ def update_formula(content: str, version: str, checksums: dict[str, str]) -> str
         )
     if checksum_count != len(checksums):
         raise SystemExit(
-            f"Updated {checksum_count} checksum blocks, expected {len(checksums)}"
+            f"Updated {checksum_count} formula checksum blocks, expected {len(checksums)}"
         )
     return updated
+
+
+def update_cask(content: str, version: str, checksums: dict[str, str]) -> str:
+    updated, version_count = VERSION_RE.subn(f'  version "{version}"', content, count=1)
+    if version_count != 1:
+        raise SystemExit("Could not find the cask version stanza")
+
+    seen: set[str] = set()
+
+    def replace_checksum(match: re.Match[str]) -> str:
+        key = match.group("key")
+        platform = CASK_PLATFORMS[key]
+        if platform in seen:
+            raise SystemExit(f"Duplicate cask checksum key: {key}")
+        seen.add(platform)
+        return f"{match.group('prefix')}{checksums[platform]}{match.group('suffix')}"
+
+    updated, checksum_count = CASK_CHECKSUM_RE.subn(replace_checksum, updated)
+    missing = sorted(set(checksums) - seen)
+    if missing:
+        raise SystemExit(
+            "Cask does not contain sha256 entries for: " + ", ".join(missing)
+        )
+    if checksum_count != len(checksums):
+        raise SystemExit(
+            f"Updated {checksum_count} cask checksum entries, expected {len(checksums)}"
+        )
+    return updated
+
+
+def fetch_file(path: str, ref: str, token: str) -> tuple[str, str]:
+    content_path = f"/repos/{FORMULA_REPO}/contents/{path}?ref={urllib.parse.quote(ref, safe='')}"
+    file_info = github("GET", content_path, token)
+    assert isinstance(file_info, dict)
+    return decode_content(file_info), file_info["sha"]
+
+
+def update_file_set(
+    ref: str, version: str, checksums: dict[str, str], token: str
+) -> list[tuple[str, str, str, str]]:
+    results = []
+    for path, updater in ((FORMULA_PATH, update_formula), (CASK_PATH, update_cask)):
+        original, file_sha = fetch_file(path, ref, token)
+        updated = updater(original, version, checksums)
+        results.append((path, original, updated, file_sha))
+    return results
 
 
 def main() -> int:
@@ -148,25 +205,24 @@ def main() -> int:
         checksums[platform] = download_sha256(url)
         log(f"  sha256 {checksums[platform]}")
 
-    content_path = f"/repos/{FORMULA_REPO}/contents/{FORMULA_PATH}?ref={FORMULA_BRANCH}"
-    main_file = github("GET", content_path, token)
-    assert isinstance(main_file, dict)
-    original = decode_content(main_file)
-    updated = update_formula(original, version, checksums)
+    main_files = update_file_set(FORMULA_BRANCH, version, checksums, token)
 
-    if updated == original:
-        log(f"Formula is already updated to {version}.")
+    if all(updated == original for _, original, updated, _ in main_files):
+        log(f"Formula and cask are already updated to {version}.")
         return 0
 
     if dry_run:
-        sys.stdout.writelines(
-            difflib.unified_diff(
-                original.splitlines(keepends=True),
-                updated.splitlines(keepends=True),
-                fromfile=f"a/{FORMULA_PATH}",
-                tofile=f"b/{FORMULA_PATH}",
+        for path, original, updated, _ in main_files:
+            if updated == original:
+                continue
+            sys.stdout.writelines(
+                difflib.unified_diff(
+                    original.splitlines(keepends=True),
+                    updated.splitlines(keepends=True),
+                    fromfile=f"a/{path}",
+                    tofile=f"b/{path}",
+                )
             )
-        )
         return 0
 
     main_ref = github("GET", f"/repos/{FORMULA_REPO}/git/ref/heads/{FORMULA_BRANCH}", token)
@@ -190,23 +246,16 @@ def main() -> int:
             data={"ref": f"refs/heads/{branch}", "sha": main_commit},
             expected=(201,),
         )
-        branch_original = original
-        file_sha = main_file["sha"]
+        branch_files = main_files
     else:
-        branch_file = github(
-            "GET",
-            f"/repos/{FORMULA_REPO}/contents/{FORMULA_PATH}?ref={quoted_branch}",
-            token,
-        )
-        assert isinstance(branch_file, dict)
-        branch_original = decode_content(branch_file)
-        file_sha = branch_file["sha"]
+        branch_files = update_file_set(branch, version, checksums, token)
 
-    branch_content = update_formula(branch_original, version, checksums)
-    if branch_content != branch_original:
+    for path, branch_original, branch_content, file_sha in branch_files:
+        if branch_content == branch_original:
+            continue
         github(
             "PUT",
-            f"/repos/{FORMULA_REPO}/contents/{FORMULA_PATH}",
+            f"/repos/{FORMULA_REPO}/contents/{path}",
             token,
             data={
                 "message": f"cognix-agent-worker {version}",
@@ -235,7 +284,7 @@ def main() -> int:
             "head": branch,
             "base": FORMULA_BRANCH,
             "body": (
-                f"Automated formula update for `{release_tag}`.\n\n"
+                f"Automated formula and cask update for `{release_tag}`.\n\n"
                 f"- Release: https://github.com/{source_repo}/releases/tag/{release_tag}\n"
                 f"- Docker image: `khulnasoft/cognix-agent-worker:{release_tag}`\n"
             ),
