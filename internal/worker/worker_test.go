@@ -393,6 +393,7 @@ func TestExecuteTaskReportsTaskCancelledOnUserCancellation(t *testing.T) {
 	if msg.Type != types.MessageTypeTaskCompleted {
 		t.Fatalf("message type = %q, want %q", msg.Type, types.MessageTypeTaskCompleted)
 	}
+}
 
 func TestConnectCapacityHeaderOmittedWhenUnset(t *testing.T) {
 	upgrader := websocket.Upgrader{}
