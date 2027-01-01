@@ -369,32 +369,6 @@ func TestExecuteTaskReportsGracefulShutdownOnWorkerShutdown(t *testing.T) {
 	}
 }
 
-func TestExecuteTaskReportsTaskCancelledOnUserCancellation(t *testing.T) {
-	taskCtx, taskCancel := context.WithCancel(context.Background())
-	taskCancel()
-	w := &Worker{
-		ctx:      context.Background(),
-		config:   Config{OneShot: true},
-		outbound: newOutboundQueue(1),
-		oneShot:  newOneShotState(),
-		activeTasks: map[taskExecution]activeTask{{taskID: "task-1", executionID: "execution-1"}: {
-			cancel:             func() {},
-			cancellationSource: taskCancellationSourceUser,
-		}},
-		backend: &recordingBackend{err: context.Canceled},
-	}
-	w.executeTask(taskCtx, func() {}, nil, &types.TaskAssignmentMessage{
-		TaskID:      "task-1",
-		ExecutionID: "execution-1",
-		Task:        &types.Task{ID: "task-1", Title: "test task"},
-	}, time.Now())
-
-	msg := readWebSocketMessage(t, w.outbound.messages)
-	if msg.Type != types.MessageTypeTaskCompleted {
-		t.Fatalf("message type = %q, want %q", msg.Type, types.MessageTypeTaskCompleted)
-	}
-}
-
 func TestConnectCapacityHeaderOmittedWhenUnset(t *testing.T) {
 	upgrader := websocket.Upgrader{}
 	gotHeaders := make(chan http.Header, 1)
@@ -511,6 +485,31 @@ func TestRunSendsCapacityHeaderOnConnectAndReconnect(t *testing.T) {
 		}
 	}
 }
+
+func TestExecuteTaskReportsTaskCancelledOnUserCancellation(t *testing.T) {
+	taskCtx, taskCancel := context.WithCancel(context.Background())
+	taskCancel()
+	w := &Worker{
+		ctx:      context.Background(),
+		config:   Config{OneShot: true},
+		outbound: newOutboundQueue(1),
+		oneShot:  newOneShotState(),
+		activeTasks: map[taskExecution]activeTask{{taskID: "task-1", executionID: "execution-1"}: {
+			cancel:             func() {},
+			cancellationSource: taskCancellationSourceUser,
+		}},
+		backend: &recordingBackend{err: context.Canceled},
+	}
+	w.executeTask(taskCtx, func() {}, nil, &types.TaskAssignmentMessage{
+		TaskID:      "task-1",
+		ExecutionID: "execution-1",
+		Task:        &types.Task{ID: "task-1", Title: "test task"},
+	}, time.Now())
+
+	msg := readWebSocketMessage(t, w.outbound.messages)
+	if msg.Type != types.MessageTypeTaskCompleted {
+		t.Fatalf("message type = %q, want %q", msg.Type, types.MessageTypeTaskCompleted)
+	}
 
 	var completed types.TaskCompletedMessage
 	if err := json.Unmarshal(msg.Data, &completed); err != nil {
